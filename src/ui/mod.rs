@@ -17,6 +17,9 @@ use crate::excel_io::clean_workbook_bytes;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::excel_io::clean_workbook_file;
 
+/// Unofficial tool and trademark disclaimer shown in the application UI.
+pub const DISCLAIMER_TEXT: &str = "Disclaimer: This project is an independent, unofficial tool and is not affiliated with, endorsed by, or sponsored by Microsoft Corporation. Microsoft and Excel are trademarks of Microsoft Corporation.";
+
 /// Desktop application state and worker bridge for Excel Cleaner.
 pub struct CleanerApp {
     pub config: ExcelCleanerConfig,
@@ -343,8 +346,9 @@ fn trigger_browser_download(filename: &str, bytes: &[u8]) -> Result<(), String> 
     Ok(())
 }
 
-impl eframe::App for CleanerApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+impl CleanerApp {
+    /// Render the full application UI inside the given `egui::Context`.
+    pub fn render_ui(&mut self, ctx: &egui::Context) {
         self.poll_worker();
         #[cfg(target_arch = "wasm32")]
         self.poll_wasm_picker();
@@ -410,6 +414,31 @@ impl eframe::App for CleanerApp {
             }
             hovering
         };
+
+        #[cfg(not(target_arch = "wasm32"))]
+        egui::TopBottomPanel::bottom("disclaimer_footer")
+            .resizable(false)
+            .frame(
+                egui::Frame::none()
+                    .fill(egui::Color32::from_rgb(0xf8, 0xf9, 0xfa))
+                    .stroke(egui::Stroke::new(
+                        1.0_f32,
+                        egui::Color32::from_rgb(0xde, 0xe2, 0xe6),
+                    ))
+                    .inner_margin(egui::Margin::symmetric(12.0, 6.0)),
+            )
+            .show(ctx, |ui| {
+                ui.vertical_centered(|ui| {
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(DISCLAIMER_TEXT)
+                                .size(11.0)
+                                .color(egui::Color32::from_rgb(0x6c, 0x75, 0x7d)),
+                        )
+                        .wrap(),
+                    );
+                });
+            });
 
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.spacing_mut().item_spacing.y = 10.0;
@@ -607,6 +636,12 @@ impl eframe::App for CleanerApp {
                 });
         });
     }
+}
+
+impl eframe::App for CleanerApp {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.render_ui(ctx);
+    }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         #[cfg(not(target_arch = "wasm32"))]
@@ -732,6 +767,44 @@ mod tests {
         assert_eq!(
             parse_css_hex_color("QLabel { color: #zzzzzz; }", "color", fallback),
             fallback
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn collect_rendered_text(shape: &egui::Shape, out: &mut String) {
+        match shape {
+            egui::Shape::Text(text_shape) => {
+                out.push_str(text_shape.galley.text());
+                out.push('\n');
+            }
+            egui::Shape::Vec(shapes) => {
+                for child in shapes {
+                    collect_rendered_text(child, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn test_native_ui_renders_exact_disclaimer() {
+        let mut app = CleanerApp::new(ExcelCleanerConfig::default(), None);
+        let ctx = egui::Context::default();
+        let full_output = ctx.run(egui::RawInput::default(), |ctx| {
+            app.render_ui(ctx);
+        });
+
+        let mut rendered = String::new();
+        for clipped in &full_output.shapes {
+            collect_rendered_text(&clipped.shape, &mut rendered);
+        }
+
+        // Wrapped lines inside egui may insert newlines between words; normalize whitespace for comparison.
+        let normalized: String = rendered.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            normalized.contains(DISCLAIMER_TEXT),
+            "expected native UI to render exact disclaimer, got: {normalized}"
         );
     }
 }

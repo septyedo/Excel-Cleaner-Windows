@@ -77,7 +77,7 @@ trunk build --release
 
 ## Disclaimer
 
-This is an independent, unofficial open-source project and is not affiliated with, endorsed by, or sponsored by Microsoft Corporation. Microsoft, Excel, and Windows are registered trademarks of Microsoft Corporation.
+Disclaimer: This project is an independent, unofficial tool and is not affiliated with, endorsed by, or sponsored by Microsoft Corporation. Microsoft and Excel are trademarks of Microsoft Corporation.
 
 ## License
 
