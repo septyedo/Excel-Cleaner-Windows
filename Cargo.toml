@@ -2,7 +2,7 @@
 name = "excel-cleaner"
 version = "0.1.0"
 edition = "2021"
-description = "Offline OOXML cleaner for Excel definedNames and orphaned externalLinks"
+description = "Unofficial offline OOXML cleaner for .xlsx/.xlsm definedNames and orphaned externalLinks (not affiliated with Microsoft)"
 license = "MIT"
 repository = "https://github.com/septyedo/Excel-Cleaner-Windows"
 

@@ -4,7 +4,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Web App](https://img.shields.io/badge/web-wasm-brightgreen)](https://septyedo.github.io/Excel-Cleaner-Windows/)
 
-Offline OOXML cleaner written in Rust for `.xlsx`, `.xlsm`, `.xltx`, and `.xltm` workbooks. Removes corrupted `<definedNames>` entries and orphaned `xl/externalLinks/*` caches without modifying active formulas, styles, merged cells, or cached values.
+Unofficial offline OOXML cleaner written in Rust for `.xlsx`, `.xlsm`, `.xltx`, and `.xltm` workbooks (not affiliated with Microsoft). Removes corrupted `<definedNames>` entries and orphaned `xl/externalLinks/*` caches without modifying active formulas, styles, merged cells, or cached values.
 
 ## Features
 
@@ -74,6 +74,10 @@ cargo build --release
 rustup target add wasm32-unknown-unknown
 trunk build --release
 ```
+
+## Disclaimer
+
+This is an independent, unofficial open-source project and is not affiliated with, endorsed by, or sponsored by Microsoft Corporation. Microsoft, Excel, and Windows are registered trademarks of Microsoft Corporation.
 
 ## License
 
