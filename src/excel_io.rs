@@ -638,7 +638,7 @@ where
     emit(&format!("\nPrepared cleaned file: {out_name}"));
     emit("\nNext: check Name Manager, then Ctrl+Alt+F9 for a full recalculation.");
     if options.mode == CleaningMode::Aggressive {
-        emit("Aggressive mode was used - scan for #NAME? errors before issuing the BOQ.");
+        emit("Aggressive mode was used - scan for #NAME? errors before sharing or publishing the workbook.");
     }
     if let Some(credit) = &config.app.credit_text {
         if !credit.trim().is_empty() {
@@ -831,7 +831,7 @@ where
 
     emit("\nNext: check Name Manager, then Ctrl+Alt+F9 for a full recalculation.");
     if options.mode == CleaningMode::Aggressive {
-        emit("Aggressive mode was used - scan for #NAME? errors before issuing the BOQ.");
+        emit("Aggressive mode was used - scan for #NAME? errors before sharing or publishing the workbook.");
     }
     if let Some(credit) = &config.app.credit_text {
         if !credit.trim().is_empty() {

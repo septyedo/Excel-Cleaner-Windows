@@ -307,7 +307,7 @@ fn no_defined_names_block_passthrough() {
 #[test]
 fn collision_numbering_three_runs_and_no_part_files_left() {
     let dir = tempdir().unwrap();
-    let src = dir.path().join("boq.xlsx");
+    let src = dir.path().join("workbook.xlsx");
     let workbook_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
   <definedNames><definedName name="Bad">#REF!</definedName></definedNames>
@@ -322,20 +322,20 @@ fn collision_numbering_three_runs_and_no_part_files_left() {
     assert!(r1.success && r2.success && r3.success);
     assert_eq!(
         r1.destination_path.as_ref().unwrap().file_name().unwrap(),
-        "boq (cleaned).xlsx"
+        "workbook (cleaned).xlsx"
     );
     assert_eq!(
         r2.destination_path.as_ref().unwrap().file_name().unwrap(),
-        "boq (cleaned) 2.xlsx"
+        "workbook (cleaned) 2.xlsx"
     );
     assert_eq!(
         r3.destination_path.as_ref().unwrap().file_name().unwrap(),
-        "boq (cleaned) 3.xlsx"
+        "workbook (cleaned) 3.xlsx"
     );
 
     // Also verify unique_path respects start_index.max(1)
-    let u = unique_path(&dir.path().join("boq (cleaned).xlsx"), 0);
-    assert_eq!(u.file_name().unwrap(), "boq (cleaned) 1.xlsx");
+    let u = unique_path(&dir.path().join("workbook (cleaned).xlsx"), 0);
+    assert_eq!(u.file_name().unwrap(), "workbook (cleaned) 1.xlsx");
 
     for entry in fs::read_dir(dir.path()).unwrap() {
         let name = entry.unwrap().file_name().to_string_lossy().into_owned();
