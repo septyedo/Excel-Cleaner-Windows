@@ -2,7 +2,9 @@
 name = "excel-cleaner"
 version = "0.1.0"
 edition = "2021"
-description = "Repair corrupted Excel defined names in OOXML workbooks"
+description = "Offline OOXML cleaner for Excel definedNames and orphaned externalLinks"
+license = "MIT"
+repository = "https://github.com/septyedo/Excel-Cleaner-Windows"
 
 [lib]
 name = "excel_cleaner"
