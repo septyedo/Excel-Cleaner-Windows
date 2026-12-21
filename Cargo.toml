@@ -48,3 +48,10 @@ web-sys = { version = "0.3", features = [
     "Window",
     "console",
 ] }
+
+[profile.release]
+opt-level = "z"
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = true
