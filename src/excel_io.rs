@@ -1,9 +1,13 @@
 //! OOXML ZIP I/O, locked-file detection, atomic write-back, and Excel launcher.
 
 use std::collections::{HashMap, HashSet};
-use std::fs::{self, File};
-use std::io::{ErrorKind, Read, Write};
+use std::io::{Cursor, Read, Seek, Write};
 use std::path::{Path, PathBuf};
+#[cfg(not(target_arch = "wasm32"))]
+use std::fs::{self, File};
+#[cfg(not(target_arch = "wasm32"))]
+use std::io::ErrorKind;
+#[cfg(not(target_arch = "wasm32"))]
 use std::process::Command;
 
 use zip::write::SimpleFileOptions;
@@ -16,8 +20,10 @@ use crate::cleaner::external_links::{
     scan_formula_tags_in_xml,
 };
 use crate::cleaner::CompiledRuleSet;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::contracts::SystemConfig;
 use crate::contracts::{
-    CleanerError, CleaningMode, CleaningOptions, CleaningResult, ExcelCleanerConfig, SystemConfig,
+    CleanerError, CleaningMode, CleaningOptions, CleaningResult, ExcelCleanerConfig,
     XmlCleanOutcome,
 };
 
@@ -42,6 +48,7 @@ pub fn format_signed_delta(delta: i64) -> String {
 }
 
 /// Return `path` if it does not exist, otherwise `"{stem} {i}.{ext}"` starting at `start_index.max(1)`.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn unique_path(path: &Path, start_index: usize) -> PathBuf {
     if !path.exists() {
         return path.to_path_buf();
@@ -68,6 +75,7 @@ pub fn unique_path(path: &Path, start_index: usize) -> PathBuf {
 }
 
 /// Attempt to launch the cleaned workbook in Excel or the OS default handler.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn open_in_excel(path: &Path, system_cfg: &SystemConfig) -> String {
     #[cfg(target_os = "windows")]
     {
@@ -134,16 +142,17 @@ pub fn open_in_excel(path: &Path, system_cfg: &SystemConfig) -> String {
     }
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
 fn is_windows_sharing_violation(err: &std::io::Error) -> bool {
     matches!(err.raw_os_error(), Some(32) | Some(33))
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "windows")))]
 fn is_windows_sharing_violation(_err: &std::io::Error) -> bool {
     false
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn absolutize_path(path: &Path) -> PathBuf {
     if path.is_absolute() {
         path.to_path_buf()
@@ -154,6 +163,7 @@ fn absolutize_path(path: &Path) -> PathBuf {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn build_default_output_path(src: &Path, config: &ExcelCleanerConfig) -> PathBuf {
     let parent = src.parent().unwrap_or_else(|| Path::new(""));
     let stem = src.file_stem().unwrap_or_default();
@@ -167,10 +177,23 @@ fn build_default_output_path(src: &Path, config: &ExcelCleanerConfig) -> PathBuf
     unique_path(&candidate, config.processing.collision_numbering_start)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn build_temp_path(dst: &Path, temp_extension: &str) -> PathBuf {
     let mut tmp = dst.as_os_str().to_os_string();
     tmp.push(temp_extension);
     PathBuf::from(tmp)
+}
+
+fn build_output_filename(input_name: &str, suffix: &str) -> String {
+    let p = Path::new(input_name);
+    let stem = p
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "workbook".to_string());
+    match p.extension().map(|e| e.to_string_lossy()) {
+        Some(ext) if !ext.is_empty() => format!("{stem}{suffix}.{ext}"),
+        _ => format!("{stem}{suffix}"),
+    }
 }
 
 fn fail_result(
@@ -211,7 +234,10 @@ struct ExternalLinkSummary {
     pinned_by_unsupported_part: bool,
 }
 
-fn read_zip_entry_utf8(archive: &mut ZipArchive<File>, name: &str) -> Result<Option<String>, CleanerError> {
+fn read_zip_entry_utf8<R: Read + Seek>(
+    archive: &mut ZipArchive<R>,
+    name: &str,
+) -> Result<Option<String>, CleanerError> {
     let mut entry = match archive.by_name(name) {
         Ok(e) => e,
         Err(zip::result::ZipError::FileNotFound) => return Ok(None),
@@ -245,8 +271,8 @@ fn is_exotic_xl_xml_part(name: &str, config: &ExcelCleanerConfig) -> bool {
     ) && !name.starts_with("xl/theme/")
 }
 
-fn prepare_external_link_rewrites(
-    archive: &mut ZipArchive<File>,
+fn prepare_external_link_rewrites<R: Read + Seek>(
+    archive: &mut ZipArchive<R>,
     config: &ExcelCleanerConfig,
     cleaned_workbook_xml: &str,
     rewrites: &mut HashMap<String, String>,
@@ -377,13 +403,13 @@ fn prepare_external_link_rewrites(
     Ok((plan.pruned_zip_paths, summary))
 }
 
-fn rewrite_ooxml_zip(
-    archive: &mut ZipArchive<File>,
-    tmp_path: &Path,
+fn rewrite_ooxml_zip_stream<R: Read + Seek, W: Write + Seek>(
+    archive: &mut ZipArchive<R>,
+    out_writer: W,
     config: &ExcelCleanerConfig,
     ruleset: &CompiledRuleSet,
     options: &CleaningOptions,
-) -> Result<(Option<XmlCleanOutcome>, ExternalLinkSummary), CleanerError> {
+) -> Result<(W, Option<XmlCleanOutcome>, ExternalLinkSummary), CleanerError> {
     let mut rewrites: HashMap<String, String> = HashMap::new();
     let mut outcome_opt: Option<XmlCleanOutcome> = None;
     let mut ext_summary = ExternalLinkSummary::default();
@@ -424,8 +450,7 @@ fn rewrite_ooxml_zip(
         outcome_opt = Some(outcome);
     }
 
-    let tmp_file = File::create(tmp_path)?;
-    let mut zout = ZipWriter::new(tmp_file);
+    let mut zout = ZipWriter::new(out_writer);
 
     for i in 0..archive.len() {
         let entry = archive.by_index(i)?;
@@ -453,11 +478,199 @@ fn rewrite_ooxml_zip(
         }
     }
 
-    zout.finish()?;
-    Ok((outcome_opt, ext_summary))
+    let finished_writer = zout.finish()?;
+    Ok((finished_writer, outcome_opt, ext_summary))
+}
+
+fn emit_outcome_logs<F: FnMut(&str)>(
+    config: &ExcelCleanerConfig,
+    outcome_opt: Option<XmlCleanOutcome>,
+    ext_summary: &ExternalLinkSummary,
+    emit: &mut F,
+) -> (bool, usize, usize, Vec<crate::contracts::RemovalDetail>) {
+    let (found_block, total_defined_names, kept_count, removed_details) = match outcome_opt {
+        Some(outcome) if outcome.found_block => {
+            emit(&format!(
+                "Defined names: kept {}, removed {} of {}.",
+                outcome.kept_count,
+                outcome.removed_details.len(),
+                outcome.total_defined_names
+            ));
+            if !outcome.removed_details.is_empty() {
+                emit("Removed entries:");
+                let max_entries = config.processing.max_log_removed_entries;
+                for detail in outcome.removed_details.iter().take(max_entries) {
+                    emit(&format!("  - {} ({})", detail.name, detail.reason));
+                }
+                if outcome.removed_details.len() > max_entries {
+                    let remaining = outcome.removed_details.len() - max_entries;
+                    emit(&format!("  ... and {remaining} more"));
+                }
+            }
+            (
+                true,
+                outcome.total_defined_names,
+                outcome.kept_count,
+                outcome.removed_details,
+            )
+        }
+        Some(outcome) => {
+            emit("No <definedNames> block found.");
+            if ext_summary.pruned_external_links == 0 {
+                emit("Nothing to clean; file rewritten as-is.");
+            }
+            (
+                false,
+                outcome.total_defined_names,
+                outcome.kept_count,
+                outcome.removed_details,
+            )
+        }
+        None => {
+            emit("No <definedNames> block found.");
+            if ext_summary.pruned_external_links == 0 {
+                emit("Nothing to clean; file rewritten as-is.");
+            }
+            (false, 0, 0, Vec::new())
+        }
+    };
+
+    if ext_summary.pruned_external_links > 0 {
+        if ext_summary.remapped_formula_refs > 0 {
+            emit(&format!(
+                "External links: kept {}, pruned {} of {} (remapped {} formula reference(s) in {} worksheet(s)).",
+                ext_summary.kept_external_links,
+                ext_summary.pruned_external_links,
+                ext_summary.total_external_links,
+                ext_summary.remapped_formula_refs,
+                ext_summary.rewritten_worksheets
+            ));
+        } else {
+            emit(&format!(
+                "External links: kept {}, pruned {} of {}.",
+                ext_summary.kept_external_links,
+                ext_summary.pruned_external_links,
+                ext_summary.total_external_links
+            ));
+        }
+    }
+
+    (found_block, total_defined_names, kept_count, removed_details)
+}
+
+/// Clean an in-memory OOXML workbook byte buffer (used by WASM/browser and in-memory callers).
+pub fn clean_workbook_bytes<F>(
+    config: &ExcelCleanerConfig,
+    file_name: &str,
+    input_bytes: &[u8],
+    options: CleaningOptions,
+    mut log_callback: Option<F>,
+) -> (CleaningResult, Option<Vec<u8>>)
+where
+    F: FnMut(&str),
+{
+    let mut logs = Vec::new();
+    let mut emit = |msg: &str| {
+        if let Some(cb) = log_callback.as_mut() {
+            cb(msg);
+        }
+        logs.push(msg.to_string());
+    };
+
+    let src_path = PathBuf::from(file_name);
+    let initial_size = input_bytes.len() as u64;
+
+    let mut archive = match ZipArchive::new(Cursor::new(input_bytes)) {
+        Ok(a) => a,
+        Err(_) => {
+            let msg = CleanerError::InvalidZip(src_path.clone()).to_string();
+            emit(&msg);
+            return (fail_result(src_path, None, initial_size, logs, msg), None);
+        }
+    };
+
+    let ruleset = match CompiledRuleSet::new(&config.cleaning_rules) {
+        Ok(r) => r,
+        Err(e) => {
+            let msg = e.to_string();
+            emit(&msg);
+            return (fail_result(src_path, None, initial_size, logs, msg), None);
+        }
+    };
+
+    match options.mode {
+        CleaningMode::Aggressive => {
+            emit("Mode: AGGRESSIVE - keep only print areas, print titles, autofilter");
+        }
+        CleaningMode::Safe => {
+            emit("Mode: SAFE - remove broken entries only");
+        }
+    }
+    emit(&format!("Processing: {file_name}"));
+    emit(&format!(
+        "Initial size: {} bytes",
+        format_with_commas(initial_size)
+    ));
+
+    let out_cursor = Cursor::new(Vec::new());
+    let (finished_cursor, outcome_opt, ext_summary) =
+        match rewrite_ooxml_zip_stream(&mut archive, out_cursor, config, &ruleset, &options) {
+            Ok(res) => res,
+            Err(e) => {
+                let msg = e.to_string();
+                emit(&msg);
+                return (fail_result(src_path, None, initial_size, logs, msg), None);
+            }
+        };
+
+    let output_bytes = finished_cursor.into_inner();
+    let (found_block, total_defined_names, kept_count, removed_details) =
+        emit_outcome_logs(config, outcome_opt, &ext_summary, &mut emit);
+
+    let out_name = build_output_filename(file_name, &config.processing.output_suffix);
+    let final_size = output_bytes.len() as u64;
+    let delta = final_size as i64 - initial_size as i64;
+    emit(&format!(
+        "Final size: {} bytes (delta {})",
+        format_with_commas(final_size),
+        format_signed_delta(delta)
+    ));
+    emit(&format!("\nPrepared cleaned file: {out_name}"));
+    emit("\nNext: check Name Manager, then Ctrl+Alt+F9 for a full recalculation.");
+    if options.mode == CleaningMode::Aggressive {
+        emit("Aggressive mode was used - scan for #NAME? errors before issuing the BOQ.");
+    }
+    if let Some(credit) = &config.app.credit_text {
+        if !credit.trim().is_empty() {
+            emit(&format!("\n{credit}"));
+        }
+    }
+
+    let result = CleaningResult {
+        success: true,
+        source_path: src_path,
+        destination_path: Some(PathBuf::from(out_name)),
+        initial_size,
+        final_size,
+        total_defined_names,
+        kept_count,
+        removed_count: removed_details.len(),
+        removed_details,
+        total_external_links: ext_summary.total_external_links,
+        kept_external_links: ext_summary.kept_external_links,
+        pruned_external_links: ext_summary.pruned_external_links,
+        remapped_formula_refs: ext_summary.remapped_formula_refs,
+        rewritten_worksheets: ext_summary.rewritten_worksheets,
+        logs,
+        error_message: None,
+        found_block,
+    };
+
+    (result, Some(output_bytes))
 }
 
 /// Clean an OOXML workbook file, streaming untouched ZIP entries and atomically writing the result.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn clean_workbook_file<F>(
     config: &ExcelCleanerConfig,
     src: &Path,
@@ -557,8 +770,17 @@ where
         }
     }
 
-    let (outcome_opt, ext_summary) =
-        match rewrite_ooxml_zip(&mut archive, &tmp, config, &ruleset, &options) {
+    let tmp_file = match File::create(&tmp) {
+        Ok(f) => f,
+        Err(e) => {
+            let msg = CleanerError::Io(e).to_string();
+            emit(&msg);
+            return fail_result(src_path, Some(dst), initial_size, logs, msg);
+        }
+    };
+
+    let (tmp_file_done, outcome_opt, ext_summary) =
+        match rewrite_ooxml_zip_stream(&mut archive, tmp_file, config, &ruleset, &options) {
             Ok(res) => res,
             Err(e) => {
                 let _ = fs::remove_file(&tmp);
@@ -568,73 +790,12 @@ where
             }
         };
 
-    // Release the source archive handle before any file replacement on Windows.
+    // Release both file handles before replacing destination on Windows.
+    drop(tmp_file_done);
     drop(archive);
 
-    let (found_block, total_defined_names, kept_count, removed_details) = match outcome_opt {
-        Some(outcome) if outcome.found_block => {
-            emit(&format!(
-                "Defined names: kept {}, removed {} of {}.",
-                outcome.kept_count,
-                outcome.removed_details.len(),
-                outcome.total_defined_names
-            ));
-            if !outcome.removed_details.is_empty() {
-                emit("Removed entries:");
-                let max_entries = config.processing.max_log_removed_entries;
-                for detail in outcome.removed_details.iter().take(max_entries) {
-                    emit(&format!("  - {} ({})", detail.name, detail.reason));
-                }
-                if outcome.removed_details.len() > max_entries {
-                    let remaining = outcome.removed_details.len() - max_entries;
-                    emit(&format!("  ... and {remaining} more"));
-                }
-            }
-            (
-                true,
-                outcome.total_defined_names,
-                outcome.kept_count,
-                outcome.removed_details,
-            )
-        }
-        Some(outcome) => {
-            emit("No <definedNames> block found.");
-            emit("Nothing to clean; file rewritten as-is.");
-            (
-                false,
-                outcome.total_defined_names,
-                outcome.kept_count,
-                outcome.removed_details,
-            )
-        }
-        None => {
-            emit("No <definedNames> block found.");
-            if ext_summary.pruned_external_links == 0 {
-                emit("Nothing to clean; file rewritten as-is.");
-            }
-            (false, 0, 0, Vec::new())
-        }
-    };
-
-    if ext_summary.pruned_external_links > 0 {
-        if ext_summary.remapped_formula_refs > 0 {
-            emit(&format!(
-                "External links: kept {}, pruned {} of {} (remapped {} formula reference(s) in {} worksheet(s)).",
-                ext_summary.kept_external_links,
-                ext_summary.pruned_external_links,
-                ext_summary.total_external_links,
-                ext_summary.remapped_formula_refs,
-                ext_summary.rewritten_worksheets
-            ));
-        } else {
-            emit(&format!(
-                "External links: kept {}, pruned {} of {}.",
-                ext_summary.kept_external_links,
-                ext_summary.pruned_external_links,
-                ext_summary.total_external_links
-            ));
-        }
-    }
+    let (found_block, total_defined_names, kept_count, removed_details) =
+        emit_outcome_logs(config, outcome_opt, &ext_summary, &mut emit);
 
     if dst.exists() {
         if let Err(e) = fs::remove_file(&dst) {
@@ -696,5 +857,93 @@ where
         logs,
         error_message: None,
         found_block,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clean_workbook_bytes_cleans_defined_names_and_external_links_in_memory() {
+        let workbook_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <externalReferences><externalReference r:id="rId9"/><externalReference r:id="rId10"/></externalReferences>
+  <definedNames>
+    <definedName name="_xlnm.Print_Area">Sheet1!$A$1:$B$5</definedName>
+    <definedName name="Broken">#REF!</definedName>
+  </definedNames>
+</workbook>"#;
+        let rels_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId9" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/externalLink" Target="externalLinks/externalLink1.xml"/>
+  <Relationship Id="rId10" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/externalLink" Target="externalLinks/externalLink2.xml"/>
+</Relationships>"#;
+        let sheet1_xml = br#"<worksheet><sheetData><row r="1"><c r="A1"><f>'[2]Ref'!B2</f></c></row></sheetData></worksheet>"#;
+
+        let mut buf = Cursor::new(Vec::new());
+        {
+            let mut zw = ZipWriter::new(&mut buf);
+            let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+            zw.start_file("xl/workbook.xml", opts).unwrap();
+            zw.write_all(workbook_xml.as_bytes()).unwrap();
+            zw.start_file("xl/_rels/workbook.xml.rels", opts).unwrap();
+            zw.write_all(rels_xml.as_bytes()).unwrap();
+            zw.start_file("xl/worksheets/sheet1.xml", opts).unwrap();
+            zw.write_all(sheet1_xml).unwrap();
+            zw.start_file("xl/externalLinks/externalLink1.xml", opts).unwrap();
+            zw.write_all(b"<externalLink/>").unwrap();
+            zw.start_file("xl/externalLinks/externalLink2.xml", opts).unwrap();
+            zw.write_all(b"<externalLink/>").unwrap();
+            zw.finish().unwrap();
+        }
+
+        let cfg = ExcelCleanerConfig::default();
+        let (res, out_opt) = clean_workbook_bytes(
+            &cfg,
+            "in_memory.xlsx",
+            &buf.into_inner(),
+            CleaningOptions::default(),
+            None::<fn(&str)>,
+        );
+        assert!(res.success);
+        assert_eq!(res.kept_count, 1);
+        assert_eq!(res.removed_count, 1);
+        assert_eq!(res.pruned_external_links, 1);
+        assert_eq!(res.remapped_formula_refs, 1);
+        assert_eq!(
+            res.destination_path.as_ref().unwrap().to_string_lossy(),
+            "in_memory (cleaned).xlsx"
+        );
+
+        let out_bytes = out_opt.unwrap();
+        let mut za = ZipArchive::new(Cursor::new(out_bytes)).unwrap();
+        assert!(za.by_name("xl/externalLinks/externalLink1.xml").is_err());
+        assert!(za.by_name("xl/externalLinks/externalLink2.xml").is_ok());
+
+        let mut s1 = String::new();
+        za.by_name("xl/worksheets/sheet1.xml")
+            .unwrap()
+            .read_to_string(&mut s1)
+            .unwrap();
+        assert!(s1.contains("'[1]Ref'!B2"));
+    }
+
+    #[test]
+    fn clean_workbook_bytes_rejects_invalid_zip() {
+        let cfg = ExcelCleanerConfig::default();
+        let (res, out_opt) = clean_workbook_bytes(
+            &cfg,
+            "bad.xlsx",
+            b"not a zip",
+            CleaningOptions::default(),
+            None::<fn(&str)>,
+        );
+        assert!(!res.success);
+        assert!(out_opt.is_none());
+        assert_eq!(
+            res.error_message.as_deref(),
+            Some("Not a valid OOXML package (zip). Aborted.")
+        );
     }
 }

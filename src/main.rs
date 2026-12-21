@@ -1,16 +1,21 @@
 //! Application entrypoint for Excel Cleaner (CLI + Desktop GUI).
 
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(
+    all(not(debug_assertions), not(target_arch = "wasm32")),
+    windows_subsystem = "windows"
+)]
 
-use std::path::PathBuf;
-use std::process::ExitCode;
+#[cfg(not(target_arch = "wasm32"))]
+mod native_app {
+    use std::path::PathBuf;
+    use std::process::ExitCode;
 
-use clap::{Parser, ValueEnum};
+    use clap::{Parser, ValueEnum};
 
-use excel_cleaner::config::load_config;
-use excel_cleaner::contracts::{CleaningMode, CleaningOptions};
-use excel_cleaner::excel_io::clean_workbook_file;
-use excel_cleaner::ui;
+    use excel_cleaner::config::load_config;
+    use excel_cleaner::contracts::{CleaningMode, CleaningOptions};
+    use excel_cleaner::excel_io::clean_workbook_file;
+    use excel_cleaner::ui;
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
 enum CliMode {
@@ -96,7 +101,7 @@ fn attach_parent_console_if_needed() {
 #[cfg(not(all(windows, not(debug_assertions))))]
 fn attach_parent_console_if_needed() {}
 
-fn main() -> ExitCode {
+pub(crate) fn main() -> ExitCode {
     attach_parent_console_if_needed();
 
     let cli = Cli::parse();
@@ -171,4 +176,51 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn main() -> std::process::ExitCode {
+    native_app::main()
+}
+
+#[cfg(target_arch = "wasm32")]
+fn main() {
+    use eframe::wasm_bindgen::JsCast;
+
+    console_error_panic_hook::set_once();
+
+    let web_options = eframe::WebOptions::default();
+    wasm_bindgen_futures::spawn_local(async {
+        let document = web_sys::window()
+            .expect("no window")
+            .document()
+            .expect("no document");
+
+        if let Some(loading) = document.get_element_by_id("loading_text") {
+            loading.remove();
+        }
+
+        let canvas = document
+            .get_element_by_id("excel_cleaner_canvas")
+            .expect("failed to find canvas #excel_cleaner_canvas")
+            .dyn_into::<web_sys::HtmlCanvasElement>()
+            .expect("element #excel_cleaner_canvas is not an HtmlCanvasElement");
+
+        let config = excel_cleaner::config::load_config_wasm();
+        let start_result = eframe::WebRunner::new()
+            .start(
+                canvas,
+                web_options,
+                Box::new(move |cc| {
+                    cc.egui_ctx.set_visuals(eframe::egui::Visuals::light());
+                    Ok(Box::new(excel_cleaner::ui::CleanerApp::new(config, None)))
+                }),
+            )
+            .await;
+
+        if let Err(err) = start_result {
+            web_sys::console::error_1(&format!("Failed to start eframe: {err:?}").into());
+        }
+    });
 }

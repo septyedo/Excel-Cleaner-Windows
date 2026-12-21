@@ -5,10 +5,16 @@ use std::sync::mpsc;
 
 use eframe::egui;
 
+#[cfg(not(target_arch = "wasm32"))]
 use crate::config::save_config;
+#[cfg(target_arch = "wasm32")]
+use crate::config::save_config_wasm;
 use crate::contracts::{
     CleaningMode, CleaningOptions, ExcelCleanerConfig, WorkerEvent,
 };
+#[cfg(target_arch = "wasm32")]
+use crate::excel_io::clean_workbook_bytes;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::excel_io::clean_workbook_file;
 
 /// Desktop application state and worker bridge for Excel Cleaner.
@@ -22,12 +28,19 @@ pub struct CleanerApp {
     pub logs: Vec<String>,
     pub is_running: bool,
     rx: Option<mpsc::Receiver<WorkerEvent>>,
+    #[cfg(not(target_arch = "wasm32"))]
     config_save_path: Option<PathBuf>,
+    #[cfg(target_arch = "wasm32")]
+    last_download: Option<(String, Vec<u8>)>,
+    #[cfg(target_arch = "wasm32")]
+    wasm_rx: Option<mpsc::Receiver<(String, Vec<u8>)>>,
 }
 
 impl CleanerApp {
     /// Create a new `CleanerApp` initialized from the provided configuration.
     pub fn new(config: ExcelCleanerConfig, config_save_path: Option<PathBuf>) -> Self {
+        #[cfg(target_arch = "wasm32")]
+        let _ = config_save_path;
         let mode = config.processing.default_mode;
         let open_excel = config.ui.default_open_excel;
         let drop_external = config.cleaning_rules.safe.default_drop_external;
@@ -44,7 +57,12 @@ impl CleanerApp {
             logs: Vec::new(),
             is_running: false,
             rx: None,
+            #[cfg(not(target_arch = "wasm32"))]
             config_save_path,
+            #[cfg(target_arch = "wasm32")]
+            last_download: None,
+            #[cfg(target_arch = "wasm32")]
+            wasm_rx: None,
         }
     }
 
@@ -77,6 +95,7 @@ impl CleanerApp {
     }
 
     /// Start processing `paths` sequentially on a background worker thread.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn start_batch(&mut self, paths: Vec<PathBuf>, ctx: Option<egui::Context>) {
         if self.is_running || paths.is_empty() {
             return;
@@ -147,6 +166,69 @@ impl CleanerApp {
                 c.request_repaint();
             }
         });
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn poll_wasm_picker(&mut self) {
+        let mut picked = Vec::new();
+        if let Some(rx) = &self.wasm_rx {
+            while let Ok(item) = rx.try_recv() {
+                picked.push(item);
+            }
+        }
+        if !picked.is_empty() {
+            self.process_wasm_files(picked);
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn process_wasm_files(&mut self, files: Vec<(String, Vec<u8>)>) {
+        if files.is_empty() {
+            return;
+        }
+        self.logs.clear();
+        self.last_download = None;
+
+        let total = files.len();
+        let options = CleaningOptions {
+            mode: self.mode,
+            drop_external: Some(self.drop_external),
+            drop_hidden: Some(self.drop_hidden),
+            prune_external_links: Some(self.prune_external_links),
+            output_path: None,
+            open_excel: false,
+        };
+
+        for (idx, (name, bytes)) in files.into_iter().enumerate() {
+            if total > 1 {
+                self.logs
+                    .push(format!("=== [{}/{}] {} ===", idx + 1, total, name));
+            }
+            let (result, out_bytes_opt) = clean_workbook_bytes(
+                &self.config,
+                &name,
+                &bytes,
+                options.clone(),
+                None::<fn(&str)>,
+            );
+            self.logs.extend(result.logs);
+
+            if result.success {
+                if let (Some(dest), Some(out_bytes)) = (result.destination_path, out_bytes_opt) {
+                    let out_name = dest.to_string_lossy().into_owned();
+                    if self.open_excel {
+                        if let Err(err) = trigger_browser_download(&out_name, &out_bytes) {
+                            self.logs
+                                .push(format!("Browser download error: {err}"));
+                        } else {
+                            self.logs
+                                .push(format!("Browser download started: {out_name}"));
+                        }
+                    }
+                    self.last_download = Some((out_name, out_bytes));
+                }
+            }
+        }
     }
 
     /// Drain pending worker events from the background channel and update `logs` / `is_running`.
@@ -228,32 +310,118 @@ pub fn parse_css_hex_color(
     fallback
 }
 
+#[cfg(target_arch = "wasm32")]
+fn trigger_browser_download(filename: &str, bytes: &[u8]) -> Result<(), String> {
+    use wasm_bindgen::JsCast;
+
+    let window = web_sys::window().ok_or("No browser window")?;
+    let document = window.document().ok_or("No browser document")?;
+    let uint8 = js_sys::Uint8Array::from(bytes);
+    let parts = js_sys::Array::new();
+    parts.push(&uint8.buffer());
+
+    let props = web_sys::BlobPropertyBag::new();
+    props.set_type("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    let blob = web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &props)
+        .map_err(|e| format!("{e:?}"))?;
+    let url = web_sys::Url::create_object_url_with_blob(&blob).map_err(|e| format!("{e:?}"))?;
+
+    let elem = document.create_element("a").map_err(|e| format!("{e:?}"))?;
+    let anchor: web_sys::HtmlAnchorElement = elem
+        .dyn_into()
+        .map_err(|_| "Failed to cast <a> element".to_string())?;
+    anchor.set_href(&url);
+    anchor.set_download(filename);
+    if let Some(body) = document.body() {
+        let _ = body.append_child(&anchor);
+        anchor.click();
+        let _ = body.remove_child(&anchor);
+    } else {
+        anchor.click();
+    }
+    let _ = web_sys::Url::revoke_object_url(&url);
+    Ok(())
+}
+
 impl eframe::App for CleanerApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_worker();
+        #[cfg(target_arch = "wasm32")]
+        self.poll_wasm_picker();
 
-        let (is_hovering_supported, dropped_paths) = ctx.input(|i| {
-            let hovering = i.raw.hovered_files.iter().any(|f| {
-                f.path
-                    .as_deref()
-                    .is_some_and(|p| self.is_supported_extension(p))
+        #[cfg(not(target_arch = "wasm32"))]
+        let is_hovering_supported = {
+            let (hovering, dropped_paths) = ctx.input(|i| {
+                let hovering = i.raw.hovered_files.iter().any(|f| {
+                    f.path
+                        .as_deref()
+                        .is_some_and(|p| self.is_supported_extension(p))
+                });
+                let dropped: Vec<PathBuf> = i
+                    .raw
+                    .dropped_files
+                    .iter()
+                    .filter_map(|f| f.path.clone())
+                    .filter(|p| self.is_supported_extension(p))
+                    .collect();
+                (hovering, dropped)
             });
-            let dropped: Vec<PathBuf> = i
-                .raw
-                .dropped_files
-                .iter()
-                .filter_map(|f| f.path.clone())
-                .filter(|p| self.is_supported_extension(p))
-                .collect();
-            (hovering, dropped)
-        });
+            if !self.is_running && !dropped_paths.is_empty() {
+                self.start_batch(dropped_paths, Some(ctx.clone()));
+            }
+            hovering
+        };
 
-        if !self.is_running && !dropped_paths.is_empty() {
-            self.start_batch(dropped_paths, Some(ctx.clone()));
-        }
+        #[cfg(target_arch = "wasm32")]
+        let is_hovering_supported = {
+            let (hovering, dropped_files) = ctx.input(|i| {
+                let hovering = i.raw.hovered_files.iter().any(|f| {
+                    f.path
+                        .as_deref()
+                        .map(|p| self.is_supported_extension(p))
+                        .unwrap_or_else(|| {
+                            f.mime.contains("spreadsheetml") || f.mime.is_empty()
+                        })
+                });
+                let dropped: Vec<(String, Vec<u8>)> = i
+                    .raw
+                    .dropped_files
+                    .iter()
+                    .filter_map(|f| {
+                        let name = if !f.name.is_empty() {
+                            f.name.clone()
+                        } else {
+                            f.path
+                                .as_ref()
+                                .and_then(|p| p.file_name())
+                                .map(|n| n.to_string_lossy().into_owned())?
+                        };
+                        if !self.is_supported_extension(Path::new(&name)) {
+                            return None;
+                        }
+                        let bytes = f.bytes.as_ref()?.to_vec();
+                        Some((name, bytes))
+                    })
+                    .collect();
+                (hovering, dropped)
+            });
+            if !dropped_files.is_empty() {
+                self.process_wasm_files(dropped_files);
+            }
+            hovering
+        };
 
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.spacing_mut().item_spacing.y = 10.0;
+
+            #[cfg(target_arch = "wasm32")]
+            ui.label(
+                egui::RichText::new(
+                    "100% Offline in Browser (WebAssembly) — Your Excel files never leave your device.",
+                )
+                .small()
+                .color(egui::Color32::from_rgb(0x0d, 0x6e, 0xfd)),
+            );
 
             // 1. Drop Zone frame
             let active_style = if is_hovering_supported {
@@ -325,17 +493,55 @@ impl eframe::App for CleanerApp {
                     .filter(|s| !s.is_empty())
                     .collect();
 
-                let mut dialog = rfd::FileDialog::new();
-                if !ext_slices.is_empty() {
-                    dialog = dialog.add_filter("Excel Files", &ext_slices);
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    let mut dialog = rfd::FileDialog::new();
+                    if !ext_slices.is_empty() {
+                        dialog = dialog.add_filter("Excel Files", &ext_slices);
+                    }
+                    if let Some(path) = dialog.pick_file() {
+                        self.start_batch(vec![path], Some(ctx.clone()));
+                    }
                 }
-                if let Some(path) = dialog.pick_file() {
-                    self.start_batch(vec![path], Some(ctx.clone()));
+
+                #[cfg(target_arch = "wasm32")]
+                {
+                    let (tx, rx) = mpsc::channel::<(String, Vec<u8>)>();
+                    self.wasm_rx = Some(rx);
+                    let owned_exts: Vec<String> =
+                        ext_slices.iter().map(|s| (*s).to_string()).collect();
+                    let ctx_clone = ctx.clone();
+                    wasm_bindgen_futures::spawn_local(async move {
+                        let mut dialog = rfd::AsyncFileDialog::new();
+                        if !owned_exts.is_empty() {
+                            let refs: Vec<&str> = owned_exts.iter().map(String::as_str).collect();
+                            dialog = dialog.add_filter("Excel Files", &refs);
+                        }
+                        if let Some(handle) = dialog.pick_file().await {
+                            let name = handle.file_name();
+                            let bytes = handle.read().await;
+                            let _ = tx.send((name, bytes));
+                            ctx_clone.request_repaint();
+                        }
+                    });
                 }
             }
 
             // 4. Options checkboxes
-            ui.checkbox(&mut self.open_excel, "Open cleaned file automatically");
+            #[cfg(not(target_arch = "wasm32"))]
+            let open_label = "Open cleaned file automatically";
+            #[cfg(target_arch = "wasm32")]
+            let open_label = "Download cleaned file automatically";
+            #[cfg(target_arch = "wasm32")]
+            let prev_choices = (
+                self.mode,
+                self.open_excel,
+                self.drop_external,
+                self.drop_hidden,
+                self.prune_external_links,
+            );
+
+            ui.checkbox(&mut self.open_excel, open_label);
             ui.checkbox(
                 &mut self.prune_external_links,
                 "Prune orphaned external links (reduces workbook bloat)",
@@ -356,12 +562,33 @@ impl eframe::App for CleanerApp {
                 ),
             );
 
-            // 5. Output Log header + Copy Log button
+            #[cfg(target_arch = "wasm32")]
+            if self.config.ui.remember_user_choices
+                && prev_choices
+                    != (
+                        self.mode,
+                        self.open_excel,
+                        self.drop_external,
+                        self.drop_hidden,
+                        self.prune_external_links,
+                    )
+            {
+                self.apply_choices_to_config();
+                save_config_wasm(&self.config);
+            }
+
+            // 5. Output Log header + Copy Log (+ Download button on WASM)
             ui.horizontal(|ui| {
                 ui.label(egui::RichText::new("Output Log").strong());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.button("Copy Log").clicked() {
                         ctx.copy_text(self.logs.join("\n"));
+                    }
+                    #[cfg(target_arch = "wasm32")]
+                    if let Some((ref out_name, ref out_bytes)) = self.last_download {
+                        if ui.button("Download Cleaned File").clicked() {
+                            let _ = trigger_browser_download(out_name, out_bytes);
+                        }
                     }
                 });
             });
@@ -382,6 +609,7 @@ impl eframe::App for CleanerApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        #[cfg(not(target_arch = "wasm32"))]
         if self.config.ui.remember_user_choices {
             self.apply_choices_to_config();
             let _ = save_config(&self.config, self.config_save_path.as_deref());
@@ -390,6 +618,7 @@ impl eframe::App for CleanerApp {
 }
 
 /// Launch the desktop GUI window.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn run_gui(
     config: ExcelCleanerConfig,
     config_save_path: Option<PathBuf>,

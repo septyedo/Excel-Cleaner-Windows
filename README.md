@@ -4,6 +4,8 @@
 
 Tired of `.xlsx` / `.xlsm` files that take forever to open, throw phantom `#REF!` / `#NAME?` / stale external-link warnings, or balloon to megabytes from decades of copy-pasted hidden names? **Excel Cleaner** strips out corrupted `<definedNames>` and orphaned external link caches at the raw OOXML level — without touching your active formulas, styles, merged cells, or cached values.
 
+> **[Try Online in Browser (100% Offline WebAssembly)](https://septyedo.github.io/Excel-Cleaner-Windows/)** — No download required; files stay 100% in your browser memory.
+>
 > **[Download Latest Portable `.exe` (Windows x64)](https://github.com/septyedo/Excel-Cleaner-Windows/releases/latest)** — Just download and double-click. No Python, no Excel COM automation, no runtime dependencies.
 
 ---
@@ -80,3 +82,17 @@ cargo build --release
 ```
 
 The standalone executable is output to `target/release/excel-cleaner.exe`.
+
+---
+
+## Browser / WebAssembly Build (Trunk)
+
+Live app: **https://septyedo.github.io/Excel-Cleaner-Windows/**
+
+Run 100% client-side in any modern browser (no server upload, settings saved to `localStorage`):
+
+```powershell
+rustup target add wasm32-unknown-unknown
+trunk serve          # local dev server at http://127.0.0.1:8080
+trunk build --release # outputs static bundle into dist/
+```

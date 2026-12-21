@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+    <title>Excel Cleaner — 100% Offline Browser App</title>
+    <link data-trunk rel="rust" data-wasm-opt="0" />
+    <style>
+        html, body {
+            overflow: hidden;
+            margin: 0 !important;
+            padding: 0 !important;
+            height: 100%;
+            width: 100%;
+            background: #f8f9fa;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        }
+        canvas {
+            margin-right: auto;
+            margin-left: auto;
+            display: block;
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+        }
+        #loading_text {
+            position: fixed;
+            inset: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            color: #495057;
+            font-size: 16px;
+            gap: 8px;
+            pointer-events: none;
+            z-index: 10;
+        }
+        #loading_text small {
+            color: #6c757d;
+            font-size: 13px;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="excel_cleaner_canvas"></canvas>
+    <div id="loading_text">
+        <strong>Loading Excel Cleaner (WebAssembly)...</strong>
+        <small>100% offline — your files never leave your browser</small>
+    </div>
+</body>
+</html>

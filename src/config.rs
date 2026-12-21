@@ -1,6 +1,8 @@
 //! Configuration loader, validator, and atomic saver.
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::io::{self, Write};
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::{Path, PathBuf};
 
 use regex::{Regex, RegexBuilder};
@@ -33,6 +35,7 @@ pub fn deep_merge(base: Value, override_val: Value) -> Value {
 }
 
 /// Return the directory containing the current executable, falling back to CWD.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn get_executable_dir() -> PathBuf {
     std::env::current_exe()
         .ok()
@@ -42,6 +45,7 @@ pub fn get_executable_dir() -> PathBuf {
 }
 
 /// Return the per-user AppData (Windows) or `$HOME/.excelcleaner` (Unix) config path.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn get_appdata_config_path() -> PathBuf {
     #[cfg(windows)]
     {
@@ -65,6 +69,7 @@ pub fn get_appdata_config_path() -> PathBuf {
 
 /// Determine the writable user configuration path: prefers `exe_dir/config.json`
 /// if it exists or `exe_dir` is writable, otherwise falls back to AppData.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn get_user_config_path() -> PathBuf {
     let exe_dir = get_executable_dir();
     let exe_config = exe_dir.join(CONFIG_FILENAME);
@@ -84,6 +89,7 @@ pub fn get_user_config_path() -> PathBuf {
 }
 
 /// Locate a bundled `config.default.json` next to the executable or in CWD.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn get_bundled_default_config_path() -> Option<PathBuf> {
     let exe_default = get_executable_dir().join(DEFAULT_CONFIG_FILENAME);
     if exe_default.is_file() {
@@ -102,6 +108,7 @@ pub fn get_bundled_default_config_path() -> Option<PathBuf> {
 
 /// Read a JSON file, stripping an optional leading UTF-8 BOM, and return the
 /// parsed top-level JSON object or `None` (logging a warning to stderr on error).
+#[cfg(not(target_arch = "wasm32"))]
 pub fn load_raw_json(path: &Path) -> Option<Value> {
     let content = match std::fs::read_to_string(path) {
         Ok(text) => text,
@@ -228,6 +235,7 @@ fn build_base_config_value() -> Value {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     if let Some(bundled_path) = get_bundled_default_config_path() {
         if let Some(bundled_val) = load_raw_json(&bundled_path) {
             base = deep_merge(base, bundled_val);
@@ -235,6 +243,12 @@ fn build_base_config_value() -> Value {
     }
 
     base
+}
+
+/// Load and validate the embedded default configuration (usable on all targets including WASM).
+pub fn load_embedded_default_config() -> ExcelCleanerConfig {
+    let base_value = build_base_config_value();
+    deserialize_and_validate(base_value, "embedded defaults").unwrap_or_default()
 }
 
 /// Deserialize and validate a JSON value, returning `None` (with warning) on failure.
@@ -260,6 +274,7 @@ fn deserialize_and_validate(value: Value, source_label: &str) -> Option<ExcelCle
 /// 2. Bundled `config.default.json` on disk
 /// 3. Embedded `config.default.json`
 /// 4. `ExcelCleanerConfig::default()`
+#[cfg(not(target_arch = "wasm32"))]
 pub fn load_config(config_path: Option<&Path>) -> ExcelCleanerConfig {
     let base_value = build_base_config_value();
     let validated_base =
@@ -304,6 +319,7 @@ pub fn load_config(config_path: Option<&Path>) -> ExcelCleanerConfig {
 }
 
 /// Atomically save `config` as pretty-printed JSON with a trailing newline.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn save_config(
     config: &ExcelCleanerConfig,
     target_path: Option<&Path>,
@@ -337,8 +353,48 @@ pub fn save_config(
 }
 
 /// Reset configuration to defaults and persist it to `target_path` (or the default user config path).
+#[cfg(not(target_arch = "wasm32"))]
 pub fn reset_to_defaults(target_path: Option<&Path>) -> io::Result<ExcelCleanerConfig> {
     let cfg = ExcelCleanerConfig::default();
     save_config(&cfg, target_path)?;
     Ok(cfg)
+}
+
+#[cfg(target_arch = "wasm32")]
+const WASM_STORAGE_KEY: &str = "excel_cleaner_config_v2";
+
+/// Load configuration from browser `localStorage`, merged onto embedded defaults.
+#[cfg(target_arch = "wasm32")]
+pub fn load_config_wasm() -> ExcelCleanerConfig {
+    let base_value = build_base_config_value();
+    let validated_base =
+        deserialize_and_validate(base_value.clone(), "base defaults").unwrap_or_default();
+
+    let Some(storage) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) else {
+        return validated_base;
+    };
+
+    let Ok(Some(raw)) = storage.get_item(WASM_STORAGE_KEY) else {
+        return validated_base;
+    };
+
+    let stripped = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
+    match serde_json::from_str::<Value>(stripped) {
+        Ok(val @ Value::Object(_)) => {
+            let merged = deep_merge(base_value, val);
+            deserialize_and_validate(merged, "localStorage").unwrap_or(validated_base)
+        }
+        _ => validated_base,
+    }
+}
+
+/// Persist user configuration to browser `localStorage`.
+#[cfg(target_arch = "wasm32")]
+pub fn save_config_wasm(config: &ExcelCleanerConfig) {
+    let Some(storage) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) else {
+        return;
+    };
+    if let Ok(json) = serde_json::to_string(config) {
+        let _ = storage.set_item(WASM_STORAGE_KEY, &json);
+    }
 }
