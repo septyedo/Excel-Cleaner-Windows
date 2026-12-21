@@ -1,0 +1,84 @@
+{
+  "$schema": "./config.schema.json",
+  "app": {
+    "name": "Excel Cleaner",
+    "version": "2.0.0",
+    "debug_traceback": true,
+    "credit_text": "Brought to you by Mr. Ed"
+  },
+  "processing": {
+    "default_mode": "aggressive",
+    "supported_extensions": [
+      ".xlsx",
+      ".xlsm",
+      ".xltx",
+      ".xltm"
+    ],
+    "output_suffix": " (cleaned)",
+    "temp_extension": ".part",
+    "collision_numbering_start": 2,
+    "workbook_xml_path": "xl/workbook.xml",
+    "workbook_rels_path": "xl/_rels/workbook.xml.rels",
+    "content_types_path": "[Content_Types].xml",
+    "external_links_prefix": "xl/externalLinks/",
+    "worksheets_prefix": "xl/worksheets/",
+    "zip_compression_level": 6,
+    "max_log_removed_entries": 200
+  },
+  "cleaning_rules": {
+    "aggressive": {
+      "keep_builtin_prefixes": [
+        "_xlnm.Print_Area",
+        "_xlnm.Print_Titles",
+        "_xlnm._FilterDatabase"
+      ],
+      "reject_external_links_in_builtins": true
+    },
+    "safe": {
+      "default_drop_external": true,
+      "default_drop_hidden": false,
+      "external_link_regex": "\\[\\d+\\]",
+      "hidden_attribute_indicator": "hidden=\"1\"",
+      "exempt_hidden_prefixes": [
+        "_xlnm."
+      ]
+    },
+    "shared": {
+      "broken_patterns_regex": "#REF!|#N/A|#NAME\\?|#VALUE!|#DIV/0!",
+      "reject_empty_body": true,
+      "defined_names_block_regex": "<(\\w+:)?definedNames\\b[^>]*>.*?</(\\w+:)?definedNames>",
+      "defined_name_entry_regex": "<(\\w+:)?definedName\\b.*?</(\\w+:)?definedName>",
+      "name_attribute_regex": "\\bname=\"([^\"]+)\""
+    },
+    "external_links": {
+      "prune_orphaned": true,
+      "remap_active_indices": true
+    }
+  },
+  "ui": {
+    "window_title": "Excel Cleaner - Remove Broken Defined Names",
+    "initial_width": 700,
+    "initial_height": 580,
+    "button_min_height": 40,
+    "default_open_excel": true,
+    "remember_user_choices": true,
+    "theme": {
+      "drop_idle_style": "QFrame { background-color: #f8f9fa; border: 2px dashed #adb5bd; border-radius: 8px; }",
+      "drop_hover_style": "QFrame { background-color: #e3f2fd; border: 2px dashed #0d6efd; border-radius: 8px; }",
+      "label_style": "QLabel { color: #495057; font-size: 14px; border: none; background: transparent; }"
+    }
+  },
+  "system": {
+    "excel_command_windows": [
+      "excel.exe",
+      "/x"
+    ],
+    "fallback_to_os_start": true,
+    "excel_command_macos": [
+      "open"
+    ],
+    "excel_command_linux": [
+      "xdg-open"
+    ]
+  }
+}

@@ -1,0 +1,22 @@
+# Rust build artifacts
+/target/
+**/*.rs.bk
+
+# Machine-specific Cargo toolchain overrides
+/.cargo/config.toml
+
+# Local user runtime configuration (config.default.json is tracked)
+config.json
+
+# Workbook files & atomic temp files
+*.xlsx
+*.xlsm
+*.xltx
+*.xltm
+*.part
+
+# OS & Editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
