@@ -2,7 +2,7 @@
   "$schema": "./config.schema.json",
   "app": {
     "name": "Excel Cleaner",
-    "version": "2.0.0",
+    "version": "0.1.0",
     "debug_traceback": true,
     "credit_text": "Brought to you by Mr. Ed"
   },

@@ -1,6 +1,6 @@
 [package]
 name = "excel-cleaner"
-version = "2.0.0"
+version = "0.1.0"
 edition = "2021"
 description = "Repair corrupted Excel defined names in OOXML workbooks"
 

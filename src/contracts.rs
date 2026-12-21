@@ -173,7 +173,7 @@ impl Default for AppMetadataConfig {
     fn default() -> Self {
         Self {
             name: "Excel Cleaner".to_string(),
-            version: "2.0.0".to_string(),
+            version: "0.1.0".to_string(),
             debug_traceback: true,
             credit_text: Some("Brought to you by Mr. Ed".to_string()),
         }

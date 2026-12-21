@@ -41,7 +41,7 @@ fn test_cli_version_flag() {
     let out = Command::new(bin_path()).arg("--version").output().unwrap();
     assert!(out.status.success());
     let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(stdout.contains("Excel Cleaner version 2.0.0"));
+    assert!(stdout.contains("Excel Cleaner version 0.1.0"));
 }
 
 #[test]
